@@ -24,9 +24,10 @@ function badgeLabel(status: CheckStatus): string {
   return "NEEDS FIX";
 }
 
-const BRAND_MARK_SVG = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-  <rect x="1.5" y="1.5" width="21" height="21" rx="2" stroke="#111312" stroke-width="1.8"/>
-  <path d="M6.5 12.2L10.1 15.8L17.5 8.4" stroke="#0E6B47" stroke-width="2.1" stroke-linecap="square"/>
+const BRAND_MARK_SVG = `<svg width="26" height="26" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+  <path d="M30 6 H6 V42 H42 V22" stroke="#141413" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M14.5 24.5 L21.5 31.5 L42.5 10.5" stroke="#C8321E" stroke-width="4.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="33" y="33" width="4" height="4" fill="#141413"/>
 </svg>`;
 
 function layout(opts: {
@@ -52,10 +53,18 @@ function layout(opts: {
   <meta property="og:title" content="${esc(opts.ogTitle || opts.title)}" />
   <meta property="og:description" content="${esc(opts.ogDescription || opts.description)}" />
   <meta property="og:type" content="website" />
+  <meta property="og:image" content="https://signoff-liart.vercel.app/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://signoff-liart.vercel.app/og-image.png" />
+  <meta name="theme-color" content="#F2EFE9" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect x='1.5' y='1.5' width='21' height='21' rx='2' fill='%23FFFFFF' stroke='%23111312' stroke-width='2'/%3E%3Cpath d='M6.5 12.2L10.1 15.8L17.5 8.4' stroke='%230E6B47' stroke-width='2.4' stroke-linecap='square'/%3E%3C/svg%3E" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="stylesheet" href="/public/styles.css" />
   ${telemetrySlot}
 </head>
@@ -82,8 +91,7 @@ function layout(opts: {
 export function renderHomePage(opts: { telemetryHtml: string }): string {
   const body = `
     <section class="hero">
-      <p class="kicker"><span class="kicker-dot"></span> Live browser walkthrough · Desktop &amp; Mobile</p>
-      <h1>Prove a client's website works before you hand over the keys.</h1>
+      <h1>Prove a client's website <em>works</em> before you hand over the keys.</h1>
       <p class="lead">
         Paste any live website URL. Signoff opens a real browser on desktop and mobile, safely checks customer flows
         (contact forms without submitting, WhatsApp &amp; booking links, key pages), and builds a shareable sign-off sheet with live screenshots.
@@ -146,17 +154,14 @@ export function renderHomePage(opts: { telemetryHtml: string }): string {
 
     <section id="how-it-works" class="spec-grid">
       <article class="spec-card">
-        <div class="spec-num">01 / VISUAL PROOF</div>
         <h3>Desktop &amp; Mobile Screenshots</h3>
         <p>Loads the real site at 1440×900 and 390×844, flags sideways mobile overflow, broken images, HTTPS issues, and runtime errors.</p>
       </article>
       <article class="spec-card">
-        <div class="spec-num">02 / SAFE FORM CHECK</div>
         <h3>Forms Verified — Never Submitted</h3>
         <p>Inspects visible contact and quote forms, confirms fields accept typing and have a live submit button, and stops strictly before submit.</p>
       </article>
       <article class="spec-card">
-        <div class="spec-num">03 / CLIENT SIGN-OFF</div>
         <h3>WhatsApp, Booking &amp; Approval</h3>
         <p>Validates WhatsApp, tap-to-call, email, booking CTAs, and menu links, then gives your client a clean link to review and sign off.</p>
       </article>
