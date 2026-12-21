@@ -36,9 +36,9 @@ function layout(opts: {
   topRight?: string;
   body: string;
 }): string {
-  const telemetrySlot = opts.telemetryHtml
-    ? opts.telemetryHtml
-    : "<!-- MERRYSHIPMAS_TELEMETRY_SLOT -->";
+  // Merry Shipmas user counter: always present on every page (landing, report, 404).
+  const counterScript = '<script src="https://app.merryshipmas.com/u.js" data-project="signoff" defer></script>';
+  const telemetrySlot = counterScript + (opts.telemetryHtml ? "\n  " + opts.telemetryHtml : "");
 
   return `<!doctype html>
 <html lang="en">

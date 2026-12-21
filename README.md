@@ -4,7 +4,7 @@
 
 Signoff runs a real headless Chromium browser walkthrough on any live public website across **Desktop (1440×900)** and **Mobile (390×844)**, verifies real customer flows without ever submitting a form, and generates a clean, shareable client sign-off proof sheet (`/r/:id`) with live screenshots and timestamped client approval.
 
-- **Live App (no login required):** https://methodology-occupied-impacts-laser.trycloudflare.com
+- **Live App (no login required):** https://optional-personals-heard-sep.trycloudflare.com
 - **Built for:** Agencies, freelancers, and website fixers handing off client sites.
 
 ## What Signoff Checks (100% Live — Zero Fake/Cached Data)
