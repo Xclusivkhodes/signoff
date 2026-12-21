@@ -67,7 +67,8 @@ async function checkSingleLink(link: { url: string; label: string }): Promise<Ch
         headers,
       });
     }
-    const ok = res.status >= 200 && res.status < 400;
+    const isLinkedinBotShield = res.status === 999 && /linkedin\.com/i.test(link.url);
+    const ok = (res.status >= 200 && res.status < 400) || isLinkedinBotShield;
     return { url: link.url, label: link.label, status: res.status, ok };
   } catch (err) {
     const msg = err instanceof Error && err.name === "AbortError" ? "Timed out" : "Connection failed";

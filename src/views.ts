@@ -53,6 +53,7 @@ function layout(opts: {
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect x='1.5' y='1.5' width='21' height='21' rx='2' fill='%23FFFFFF' stroke='%23111312' stroke-width='2'/%3E%3Cpath d='M6.5 12.2L10.1 15.8L17.5 8.4' stroke='%230E6B47' stroke-width='2.4' stroke-linecap='square'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/public/styles.css" />
   ${telemetrySlot}
 </head>
