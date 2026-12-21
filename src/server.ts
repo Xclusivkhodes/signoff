@@ -175,7 +175,7 @@ export function createApp() {
     res.json({
       ok: true,
       service: "signoff",
-      version: "4.0.0",
+      version: "4.1.0",
       activeChecks,
       storage: store.backend,
       storageEphemeral: store.ephemeral,

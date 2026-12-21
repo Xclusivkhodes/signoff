@@ -24,10 +24,9 @@ function badgeLabel(status: CheckStatus): string {
   return "NEEDS FIX";
 }
 
-const BRAND_MARK_SVG = `<svg width="26" height="26" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-  <path d="M30 6 H6 V42 H42 V22" stroke="#141413" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M14.5 24.5 L21.5 31.5 L42.5 10.5" stroke="#C8321E" stroke-width="4.6" stroke-linecap="square" stroke-linejoin="miter"/>
-  <rect x="33" y="33" width="4" height="4" fill="#141413"/>
+const BRAND_MARK_SVG = `<svg width="28" height="28" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+  <rect width="48" height="48" rx="12" fill="#111827"/>
+  <path d="M14 24.5 L21 31.5 L34.5 17" stroke="#FFFFFF" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
 
 function layout(opts: {
@@ -58,10 +57,10 @@ function layout(opts: {
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://signoff-liart.vercel.app/og-image.png" />
-  <meta name="theme-color" content="#F2EFE9" />
+  <meta name="theme-color" content="#FAFAFA" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -91,7 +90,7 @@ function layout(opts: {
 export function renderHomePage(opts: { telemetryHtml: string }): string {
   const body = `
     <section class="hero">
-      <h1>Prove a client's website <em>works</em> before you hand over the keys.</h1>
+      <h1>Prove a client's website works before you hand over the keys.</h1>
       <p class="lead">
         Paste any live website URL. Signoff opens a real browser on desktop and mobile, safely checks customer flows
         (contact forms without submitting, WhatsApp &amp; booking links, key pages), and builds a shareable sign-off sheet with live screenshots.
