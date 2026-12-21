@@ -8,12 +8,15 @@
   },
   "rewrites": [
     {
-      "source": "/",
-      "destination": "/home"
-    },
-    {
       "source": "/(.*)",
       "destination": "/api/index"
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/",
+      "destination": "/home",
+      "permanent": false
     }
   ]
 }
