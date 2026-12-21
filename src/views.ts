@@ -1,4 +1,5 @@
 import type { CheckStatus, Report } from "./types.js";
+import { formatLoadDelta, type ReportComparison } from "./compare.js";
 import { buildEmailShareUrl, buildHandoverMessage, buildWhatsAppShareUrl } from "./handover.js";
 
 function esc(value: string | number | null | undefined): string {
@@ -337,10 +338,53 @@ export function renderHomePage(opts: { telemetryHtml: string }): string {
   });
 }
 
+/** v3: editorial "Re-check comparison" strip, only rendered for re-run reports. */
+export function renderComparisonStrip(c: ReportComparison): string {
+  const stats: string[] = [];
+  stats.push(
+    '<div class="recheck-stat"><div class="meta-label">Issues fixed</div><div class="recheck-num ' +
+      (c.fixedCount > 0 ? "good" : "") + '">' + c.fixedCount + "</div></div>"
+  );
+  stats.push(
+    '<div class="recheck-stat"><div class="meta-label">New issues</div><div class="recheck-num ' +
+      (c.newCount > 0 ? "bad" : "") + '">' + c.newCount + "</div></div>"
+  );
+  const load = formatLoadDelta(c.loadTime);
+  if (load && c.loadTime) {
+    const tone = c.loadTime.deltaMs < 0 ? "good" : c.loadTime.deltaMs > 0 ? "warn" : "";
+    stats.push('<div class="recheck-stat"><div class="meta-label">Desktop load time</div><div class="recheck-num mono ' + tone + '">' + esc(load) + "</div></div>");
+  }
+  const list =
+    c.changes.length === 0
+      ? '<p class="recheck-empty">No change in verdict, checklist results, contact links, or checked link statuses since the previous proof sheet.</p>'
+      : '<ul class="recheck-list">' +
+        c.changes
+          .slice(0, 14)
+          .map(
+            (ch) =>
+              '<li><span class="recheck-tag ' + esc(ch.tone) + '">' + esc(ch.tag) + "</span><span>" + esc(ch.text) + "</span></li>"
+          )
+          .join("") +
+        (c.changes.length > 14 ? '<li><span class="recheck-tag neutral">More</span><span>' + (c.changes.length - 14) + " further changes not listed.</span></li>" : "") +
+        "</ul>";
+  return (
+    '<section class="recheck-strip" id="recheckComparison" aria-label="Re-check comparison">' +
+    '<div class="recheck-head"><div><div class="recheck-kicker">Re-check comparison</div>' +
+    '<div class="recheck-sub">This proof sheet compared with the previous check' +
+    (c.previousCheckedAt ? " from " + esc(formatUtc(c.previousCheckedAt)) : "") +
+    "</div></div>" +
+    '<a class="recheck-prev mono" href="/r/' + esc(c.previousId) + '">← Previous proof sheet #' + esc(c.previousProofCode) + "</a></div>" +
+    '<div class="recheck-stats">' + stats.join("") + "</div>" +
+    list +
+    "</section>"
+  );
+}
+
 export function renderReportPage(opts: {
   report: Report;
   baseUrl: string;
   telemetryHtml: string;
+  comparison?: ReportComparison | null;
 }): string {
   const { report, baseUrl } = opts;
 
@@ -579,7 +623,7 @@ const body = `
         <div class="proof-actions no-print">
           <button type="button" id="copyLinkBtn" class="btn btn-secondary" data-url="${esc(shareUrl)}">Copy client link</button>
           <button type="button" id="printBtn" class="btn btn-secondary">Print / Save PDF</button>
-          <button type="button" id="rerunBtn" class="btn btn-secondary" data-url="${esc(report.url)}" data-client="${esc(report.clientName)}" data-prepared="${esc(report.preparedBy)}">Re-run check</button>
+          <button type="button" id="rerunBtn" class="btn btn-secondary" data-url="${esc(report.url)}" data-client="${esc(report.clientName)}" data-prepared="${esc(report.preparedBy)}" data-prev="${esc(report.id)}">Re-run check</button>
           <a href="/" class="btn btn-secondary">New check</a>
         </div>
       </div>
@@ -602,6 +646,8 @@ const body = `
           <div class="meta-value">${esc(report.preparedBy || "Signoff Live Check")}</div>
         </div>
       </div>
+
+      ${opts.comparison ? renderComparisonStrip(opts.comparison) : ""}
 
       <section class="share-strip no-print" id="shareStrip">
         <div class="share-copy">
@@ -759,6 +805,7 @@ const body = `
                   url: rerunBtn.getAttribute("data-url") || "",
                   clientName: rerunBtn.getAttribute("data-client") || "",
                   preparedBy: rerunBtn.getAttribute("data-prepared") || "",
+                  previousReportId: rerunBtn.getAttribute("data-prev") || "",
                 }),
               });
               const d = await r.json().catch(() => null);

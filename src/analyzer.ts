@@ -28,6 +28,123 @@ const BOOKING_DOMAINS = [
   "savvycal.com",
 ];
 
+/**
+ * Obvious non-booking site routes on a booking provider's own marketing site
+ * (cal.com/pricing, calendly.com/login, ...). A link to one of these is never a
+ * booking CTA unless its own text says so.
+ */
+const NON_BOOKING_ROUTE_SEGMENTS = new Set([
+  "pricing",
+  "plans",
+  "login",
+  "signin",
+  "sign-in",
+  "signup",
+  "sign-up",
+  "register",
+  "auth",
+  "docs",
+  "documentation",
+  "help",
+  "support",
+  "blog",
+  "about",
+  "privacy",
+  "terms",
+  "legal",
+  "security",
+  "careers",
+  "jobs",
+  "enterprise",
+  "platform",
+  "resources",
+  "products",
+  "product",
+  "features",
+  "apps",
+  "integrations",
+  "solutions",
+  "customers",
+  "changelog",
+  "download",
+  "downloads",
+  "contact",
+  "sales",
+  "press",
+  "partners",
+  "company",
+  "status",
+  "api",
+  "developers",
+]);
+
+/** Path segments that clearly describe booking / scheduling / checkout. */
+const BOOKING_PATH_RE = /(^|[\/_-])(book|booking|bookings|schedule|scheduling|appointment|appointments|reserve|reservations|checkout|pay|payment)([\/_-]|$)/i;
+
+function bookingProviderFor(host: string): string | null {
+  return BOOKING_DOMAINS.find((d) => host === d || host.endsWith("." + d)) || null;
+}
+
+const LOCALE_RE = /^[a-z]{2}(-[a-z]{2})?$/;
+
+function pathSegments(u: URL): string[] {
+  const segs = u.pathname.split("/").filter(Boolean).map((s) => {
+    try {
+      return decodeURIComponent(s).toLowerCase();
+    } catch {
+      return s.toLowerCase();
+    }
+  });
+  // Drop a leading locale prefix such as /en/ or /en-us/.
+  if (segs.length > 1 && LOCALE_RE.test(segs[0])) return segs.slice(1);
+  return segs;
+}
+
+/**
+ * Decide whether a link on a known booking/checkout provider is actually a booking
+ * destination rather than an ordinary page of that provider's own website.
+ *
+ * - Link text that mentions booking/scheduling ("Book a call") => booking.
+ * - Obvious marketing/account routes (/pricing, /login, /docs, ...) => not booking.
+ * - The provider's homepage (/) => not booking on its own.
+ * - Otherwise a path like /username or /username/30min => a real booking page.
+ */
+/** Event pages usually end in a duration or meeting slug: /felix/30min, /acme/intro-call. */
+const EVENT_SLUG_RE = /^(\d{1,3}-?(min|mins|minute|minutes|m|hr|hour|hours)|intro|intro-call|meeting|discovery|discovery-call|consultation|consult|demo|call|chat|session)$/i;
+
+/** Team booking pages: /team/acme, /d/abc/30min, /org/acme/intro. */
+const TEAM_PREFIXES = new Set(["team", "d", "org"]);
+
+/**
+ * Links that stay on a booking provider's OWN website (e.g. auditing cal.com itself).
+ * Almost every page there is a product/marketing page, so only treat a link as a
+ * booking page when its text or path clearly points at a booking/event page.
+ */
+const BOOKING_ACTION_RE = /^(book|schedule|reserve)\b|\b(book|schedule|reserve) (a|an|your|now|online)\b/i;
+
+export function isSameSiteBookingPage(u: URL, label: string): boolean {
+  const segs = pathSegments(u);
+  const marketingRoute = segs.length > 0 && NON_BOOKING_ROUTE_SEGMENTS.has(segs[0]);
+  // On the provider's own site, feature pages such as /features/booking-questions are
+  // navigation, not CTAs: only an action phrase ("Book a demo") counts there.
+  if (BOOKING_TEXT_RE.test(label) && (!marketingRoute || BOOKING_ACTION_RE.test(label.trim()))) return true;
+  if (segs.length === 0) return false;
+  if (marketingRoute) return false;
+  if (segs.some((s) => /\.(md|txt|xml|json|pdf|png|jpg|svg)$/i.test(s))) return false;
+  if (/^(book|booking|bookings)$/.test(segs[0])) return true;
+  if (segs.length >= 2 && EVENT_SLUG_RE.test(segs[segs.length - 1])) return true;
+  if (segs.length >= 2 && TEAM_PREFIXES.has(segs[0])) return true;
+  return false;
+}
+
+export function isBookingDestination(u: URL, label: string): boolean {
+  if (BOOKING_TEXT_RE.test(label)) return true;
+  const segs = pathSegments(u);
+  if (segs.length === 0) return false;
+  if (NON_BOOKING_ROUTE_SEGMENTS.has(segs[0])) return false;
+  return true;
+}
+
 const BOOKING_TEXT_RE = /\b(book|booking|schedule|appointment|reserve|reservation|checkout|order now|buy now|get a quote|request quote)\b/i;
 
 const PLACEHOLDER_PHONES = new Set([
@@ -48,7 +165,11 @@ function formatPhoneReadable(digits: string): string {
   return "+" + digits;
 }
 
-export function analyzeContactLinks(links: DiscoveredLink[]): ContactFinding[] {
+/**
+ * @param pageUrl The audited page URL (after redirects). Lets us tell a booking
+ * provider's own marketing pages apart from real booking CTAs.
+ */
+export function analyzeContactLinks(links: DiscoveredLink[], pageUrl?: string | null): ContactFinding[] {
   const findings: ContactFinding[] = [];
   const seen = new Set<string>();
 
@@ -187,10 +308,20 @@ export function analyzeContactLinks(links: DiscoveredLink[]): ContactFinding[] {
     }
 
     try {
-      const u = new URL(rawHref);
+      const u = pageUrl ? new URL(rawHref, pageUrl) : new URL(rawHref);
+      if (!/^https?:$/.test(u.protocol)) continue;
       const host = u.hostname.toLowerCase();
-      const isBookingDomain = BOOKING_DOMAINS.some((d) => host === d || host.endsWith("." + d));
-      if (isBookingDomain) {
+      const provider = bookingProviderFor(host);
+      const isBookingDomain = provider !== null;
+      let pageHost = "";
+      try {
+        pageHost = pageUrl ? new URL(pageUrl).hostname.toLowerCase().replace(/^www\./, "") : "";
+      } catch {
+        pageHost = "";
+      }
+      const sameProviderSite = Boolean(pageHost) && provider !== null && bookingProviderFor(pageHost) === provider;
+      const bookingLink = isBookingDomain && (sameProviderSite ? isSameSiteBookingPage(u, label) : isBookingDestination(u, label));
+      if (bookingLink) {
         const key = "book:" + rawHref;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -200,7 +331,9 @@ export function analyzeContactLinks(links: DiscoveredLink[]): ContactFinding[] {
           href: rawHref,
           target: u.hostname + (u.pathname !== "/" ? u.pathname : ""),
           status: "pass",
-          detail: `Booking / checkout CTA ("${label}") links to ${u.hostname}.`,
+          detail: sameProviderSite
+            ? 'Booking page ("' + label + '") on ' + u.hostname + ", the site being checked."
+            : 'Booking / checkout CTA ("' + label + '") links to ' + u.hostname + ".",
         });
       }
     } catch {

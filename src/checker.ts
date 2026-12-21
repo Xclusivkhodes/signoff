@@ -345,7 +345,7 @@ export async function runHandoverCheck(
     // ─── CONTACT & BOOKING LINK ANALYSIS ───────────────────────────────────
     await emit("contact_links", "Checking WhatsApp, phone, email, and booking links…");
     const discoveredLinks: DiscoveredLink[] = domData.links;
-    const contactFindings = analyzeContactLinks(discoveredLinks);
+    const contactFindings = analyzeContactLinks(discoveredLinks, finalUrl || report.url);
 
     // ─── MOBILE PASS (390×844) ─────────────────────────────────────────────
     await emit("mobile_load", "Walking Mobile layout (390×844) for overflow & fit…");

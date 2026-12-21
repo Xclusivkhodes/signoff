@@ -119,4 +119,6 @@ export interface Report {
     mobile: boolean;
   };
   approval: ClientApproval | null;
+  /** v3: the proof sheet this check was re-run from (only set on re-runs). */
+  previousReportId?: string | null;
 }

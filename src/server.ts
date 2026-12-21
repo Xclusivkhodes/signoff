@@ -5,6 +5,8 @@ import { runHandoverCheck } from "./checker.js";
 import { validatePublicUrl } from "./ssrf.js";
 import { ReportStore } from "./store.js";
 import type { ProgressStep, Report } from "./types.js";
+import { isValidReportId } from "./store.js";
+import { compareReports } from "./compare.js";
 import { renderHomePage, renderNotFoundPage, renderReportPage } from "./views.js";
 
 const PORT = Number(process.env.PORT || 7860);
@@ -110,7 +112,7 @@ async function prepareReport(req: Request): Promise<StartResult> {
       error: "Browser runner is currently busy with another live check. Please retry in 10 seconds.",
     };
   }
-  const body = (req.body || {}) as { url?: string; clientName?: string; preparedBy?: string };
+  const body = (req.body || {}) as { url?: string; clientName?: string; preparedBy?: string; previousReportId?: string; prev?: string };
   const validated = await validatePublicUrl(String(body.url || ""));
   if (!validated.ok) return { ok: false, status: 400, error: validated.reason };
 
@@ -122,6 +124,12 @@ async function prepareReport(req: Request): Promise<StartResult> {
     String(body.clientName || "").trim().slice(0, 80),
     String(body.preparedBy || "").trim().slice(0, 80)
   );
+  // v3: link a re-run to the proof sheet it came from (body.previousReportId / body.prev / ?prev=).
+  const prevRaw = String(body.previousReportId || body.prev || req.query?.prev || "").trim();
+  if (prevRaw && isValidReportId(prevRaw)) {
+    const previous = await store.get(prevRaw);
+    if (previous && previous.status === "complete") report.previousReportId = previous.id;
+  }
   return { ok: true, report };
 }
 
@@ -150,7 +158,7 @@ export function createApp() {
     res.json({
       ok: true,
       service: "signoff",
-      version: "1.1.0",
+      version: "3.0.0",
       activeChecks,
       storage: store.backend,
       storageEphemeral: store.ephemeral,
@@ -170,8 +178,14 @@ export function createApp() {
     }
     const proto = String(req.get("x-forwarded-proto") || req.protocol).split(",")[0];
     const baseUrl = proto + "://" + req.get("host");
+    // v3: re-run reports carry the proof sheet they were re-run from.
+    let comparison = null;
+    if (report.previousReportId && report.status === "complete") {
+      const previous = await store.get(report.previousReportId);
+      if (previous && previous.status === "complete") comparison = compareReports(previous, report);
+    }
     res.setHeader("Cache-Control", "no-store");
-    res.type("html").send(renderReportPage({ report, baseUrl, telemetryHtml }));
+    res.type("html").send(renderReportPage({ report, baseUrl, telemetryHtml, comparison }));
   });
 
   // Synchronous check: runs the full walkthrough inside this request and returns
@@ -208,6 +222,7 @@ export function createApp() {
       status: report.status,
       verdict: report.verdict,
       durationMs: report.technical?.durationMs ?? null,
+      previousReportId: report.previousReportId ?? null,
     });
   };
   app.post("/api/check", syncCheck);
