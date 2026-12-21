@@ -87,6 +87,7 @@ function newReport(id: string, proofCode: string, url: string, clientName: strin
     progress: [{ phase: "queued", label: "Starting live browser check…", at: new Date().toISOString() }],
     checklist: [],
     contactFindings: [],
+    forms: [],
     technical: null,
     screenshots: { desktop: false, mobile: false },
     approval: null,

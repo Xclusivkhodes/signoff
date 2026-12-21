@@ -111,6 +111,8 @@ export interface Report {
   progress: ProgressStep[];
   checklist: ChecklistItem[];
   contactFindings: ContactFinding[];
+  /** Forms inspected during the check (v2+; absent on older reports). */
+  forms?: DiscoveredForm[];
   technical: TechnicalDetails | null;
   screenshots: {
     desktop: boolean;

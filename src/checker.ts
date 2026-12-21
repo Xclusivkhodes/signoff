@@ -459,6 +459,7 @@ export async function runHandoverCheck(
     report.finalUrl = finalUrl;
     report.technical = technical;
     report.contactFindings = contactFindings;
+    report.forms = forms;
     report.checklist = built.checklist;
     report.verdict = built.verdict;
     report.verdictHeadline = built.verdictHeadline;

@@ -1,4 +1,5 @@
 import type { CheckStatus, Report } from "./types.js";
+import { buildEmailShareUrl, buildHandoverMessage, buildWhatsAppShareUrl } from "./handover.js";
 
 function esc(value: string | number | null | undefined): string {
   return String(value ?? "")
@@ -398,6 +399,77 @@ export function renderReportPage(opts: {
   const shareUrl = `${baseUrl}/r/${report.id}`;
   const tech = report.technical;
 
+  const forms = report.forms;
+  const formsHtml = !forms
+    ? '<p class="evidence-empty">Form-by-form details were not recorded on this earlier proof sheet. Re-run the check to capture them.</p>'
+    : forms.filter((f) => f.fieldCount > 0).length === 0
+    ? '<p class="evidence-empty">No visible contact, quote, or booking form on this page. Nothing was submitted.</p>'
+    : '<div class="evidence-rows">' +
+      forms
+        .filter((f) => f.fieldCount > 0)
+        .map((f, i) => {
+          const fields = f.labels.filter(Boolean);
+          const chips = (fields.length ? fields : f.fieldTypes).map((l) => '<span class="field-chip">' + esc(l) + "</span>").join("");
+          const submit = f.hasSubmitButton
+            ? "“" + esc(f.submitText || "Submit") + "” button " + (f.submitDisabled ? "is disabled" : "is present")
+            : "no visible submit button";
+          const badge = f.interactiveVerified
+            ? "Verified interactively · 0 submissions sent"
+            : "Inspected · 0 submissions sent";
+          return (
+            '<div class="evidence-row">' +
+            '<div class="evidence-main"><div class="evidence-name">Form ' + (i + 1) + " · " + f.fieldCount + " visible field" + (f.fieldCount === 1 ? "" : "s") +
+            (f.requiredCount ? " · " + f.requiredCount + " required" : "") + '</div><div class="field-chips">' + chips + '</div><div class="evidence-sub">' + submit + "</div></div>" +
+            '<span class="mini-badge ' + (f.hasSubmitButton && !f.submitDisabled ? "ok" : "bad") + '">' + badge + "</span>" +
+            "</div>"
+          );
+        })
+        .join("") +
+      "</div>";
+
+  const kindLabel: Record<string, string> = { whatsapp: "WhatsApp", phone: "Phone", email: "Email", booking: "Booking" };
+  const contactsHtml =
+    report.contactFindings.length === 0
+      ? '<p class="evidence-empty">No WhatsApp, phone, email, or booking links detected on this page.</p>'
+      : '<div class="evidence-rows">' +
+        report.contactFindings
+          .slice(0, 12)
+          .map(
+            (c) =>
+              '<div class="evidence-row">' +
+              '<div class="evidence-main"><div class="evidence-name"><span class="kind-tag">' + esc(kindLabel[c.kind] || c.kind) + "</span> " + esc(c.label || "Link") + '</div><div class="evidence-sub mono">' + esc(c.target) + "</div></div>" +
+              '<span class="badge badge-' + esc(c.status) + ' evidence-badge">' + badgeLabel(c.status) + "</span>" +
+              "</div>"
+          )
+          .join("") +
+        "</div>";
+
+  const linkClass = (l: { status: number | null; ok: boolean }) => {
+    if (l.status === null) return "bad";
+    if (l.status >= 200 && l.status < 300) return "ok";
+    if (l.status >= 300 && l.status < 400) return "mid";
+    if (l.status === 999 && l.ok) return "mid";
+    return "bad";
+  };
+  const linksHtml =
+    !tech || tech.checkedLinks.length === 0
+      ? '<p class="evidence-empty">No separate navigation or CTA destinations needed checking (single-page layout or same-page anchors).</p>'
+      : '<table class="evidence-table"><thead><tr><th>Link</th><th>Destination</th><th>Status</th></tr></thead><tbody>' +
+        tech.checkedLinks
+          .map(
+            (l) =>
+              "<tr><td>" + esc(l.label.slice(0, 48)) + '</td><td class="mono dest">' + esc(l.url) + '</td><td><span class="status-code ' + linkClass(l) + '">' +
+              (l.status !== null ? "HTTP " + l.status : esc(l.error || "Unreachable")) +
+              "</span></td></tr>"
+          )
+          .join("") +
+        "</tbody></table>";
+
+  const evidenceHtml =
+    '<div class="evidence-block"><h3 class="evidence-heading">Forms inspected <span>Never submitted</span></h3>' + formsHtml + "</div>" +
+    '<div class="evidence-block"><h3 class="evidence-heading">WhatsApp, phone, email &amp; booking links</h3>' + contactsHtml + "</div>" +
+    '<div class="evidence-block"><h3 class="evidence-heading">Navigation &amp; CTA links checked <span>Up to 12</span></h3>' + linksHtml + "</div>";
+
   const checklistHtml = report.checklist
     .map((item) => {
       const evidenceHtml = item.evidence.map((e) => `<li>${esc(e)}</li>`).join("");
@@ -488,7 +560,11 @@ export function renderReportPage(opts: {
     }
   })();
 
-  const body = `
+    const handoverMessage = buildHandoverMessage(report, shareUrl);
+  const whatsAppUrl = buildWhatsAppShareUrl(handoverMessage);
+  const emailUrl = buildEmailShareUrl(report, handoverMessage);
+
+const body = `
     <article class="proof-sheet">
       <div class="proof-banner ${verdict}">
         <div>
@@ -503,6 +579,7 @@ export function renderReportPage(opts: {
         <div class="proof-actions no-print">
           <button type="button" id="copyLinkBtn" class="btn btn-secondary" data-url="${esc(shareUrl)}">Copy client link</button>
           <button type="button" id="printBtn" class="btn btn-secondary">Print / Save PDF</button>
+          <button type="button" id="rerunBtn" class="btn btn-secondary" data-url="${esc(report.url)}" data-client="${esc(report.clientName)}" data-prepared="${esc(report.preparedBy)}">Re-run check</button>
           <a href="/" class="btn btn-secondary">New check</a>
         </div>
       </div>
@@ -525,6 +602,18 @@ export function renderReportPage(opts: {
           <div class="meta-value">${esc(report.preparedBy || "Signoff Live Check")}</div>
         </div>
       </div>
+
+      <section class="share-strip no-print" id="shareStrip">
+        <div class="share-copy">
+          <div class="share-title">Share with client</div>
+          <p class="share-text" id="handoverMessage">${esc(handoverMessage)}</p>
+        </div>
+        <div class="share-actions">
+          <button type="button" id="copyMessageBtn" class="btn btn-secondary">Copy handover message</button>
+          <a class="btn btn-secondary" id="whatsAppShare" href="${esc(whatsAppUrl)}" target="_blank" rel="noopener noreferrer">Send on WhatsApp</a>
+          <a class="btn btn-secondary" id="emailShare" href="${esc(emailUrl)}">Send by email</a>
+        </div>
+      </section>
 
       <section class="section">
         <div class="section-head">
@@ -557,6 +646,14 @@ export function renderReportPage(opts: {
         <div class="checklist">
           ${checklistHtml}
         </div>
+      </section>
+
+      <section class="section" id="evidenceBreakdown">
+        <div class="section-head">
+          <h2 class="section-title">Customer-Flow Evidence</h2>
+          <span class="section-note">Every form, contact button, and link checked in this run</span>
+        </div>
+        ${evidenceHtml}
       </section>
 
       <section class="section">
@@ -625,6 +722,55 @@ export function renderReportPage(opts: {
               setTimeout(() => { copyBtn.textContent = "Copy client link"; }, 2000);
             } catch {
               window.prompt("Copy this client link:", url);
+            }
+          });
+        }
+
+        const copyMessageBtn = document.getElementById("copyMessageBtn");
+        const messageEl = document.getElementById("handoverMessage");
+        if (copyMessageBtn && messageEl) {
+          copyMessageBtn.addEventListener("click", async () => {
+            const text = messageEl.textContent || "";
+            try {
+              await navigator.clipboard.writeText(text);
+              copyMessageBtn.textContent = "Copied message";
+              setTimeout(() => { copyMessageBtn.textContent = "Copy handover message"; }, 2000);
+            } catch {
+              window.prompt("Copy this handover message:", text);
+            }
+          });
+        }
+
+        const rerunBtn = document.getElementById("rerunBtn");
+        if (rerunBtn) {
+          rerunBtn.addEventListener("click", async () => {
+            const original = rerunBtn.textContent;
+            rerunBtn.disabled = true;
+            const started = Date.now();
+            const tick = setInterval(() => {
+              rerunBtn.textContent = "Re-running… " + ((Date.now() - started) / 1000).toFixed(0) + "s";
+            }, 500);
+            rerunBtn.textContent = "Re-running… 0s";
+            try {
+              const r = await fetch("/api/check", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Accept: "application/json" },
+                body: JSON.stringify({
+                  url: rerunBtn.getAttribute("data-url") || "",
+                  clientName: rerunBtn.getAttribute("data-client") || "",
+                  preparedBy: rerunBtn.getAttribute("data-prepared") || "",
+                }),
+              });
+              const d = await r.json().catch(() => null);
+              if (!r.ok || !d || !d.id) throw new Error((d && d.error) || "Could not re-run the check.");
+              clearInterval(tick);
+              rerunBtn.textContent = "Opening fresh proof…";
+              window.location.href = d.reportUrl || ("/r/" + d.id);
+            } catch (err) {
+              clearInterval(tick);
+              rerunBtn.disabled = false;
+              rerunBtn.textContent = original;
+              window.alert(err && err.message ? err.message : "Could not re-run the check.");
             }
           });
         }
