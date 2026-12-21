@@ -152,30 +152,13 @@ export function createApp() {
   });
   app.use("/public", express.static(PUBLIC_DIR, { maxAge: "1h" }));
 
-  // v4 brand assets at their root URLs (favicon requests, OG crawlers).
-  const brandAssets: Record<string, string> = {
-    "/favicon.ico": "image/x-icon",
-    "/icon.svg": "image/svg+xml",
-    "/apple-touch-icon.png": "image/png",
-    "/og-image.png": "image/png",
-    "/logo-mark.svg": "image/svg+xml",
-    "/logo-wordmark.svg": "image/svg+xml",
-  };
-  for (const [route, type] of Object.entries(brandAssets)) {
-    app.get(route, (_req, res) => {
-      res.type(type);
-      res.setHeader("Cache-Control", "public, max-age=3600");
-      res.sendFile(path.join(PUBLIC_DIR, route.slice(1)));
-    });
-  }
-
   const telemetryHtml = process.env.MERRYSHIPMAS_TELEMETRY_HTML || "";
 
   app.get("/api/health", (_req, res) => {
     res.json({
       ok: true,
       service: "signoff",
-      version: "4.1.0",
+      version: "3.0.0",
       activeChecks,
       storage: store.backend,
       storageEphemeral: store.ephemeral,
