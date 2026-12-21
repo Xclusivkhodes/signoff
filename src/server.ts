@@ -157,7 +157,7 @@ export function createApp() {
     });
   });
 
-  app.get("/", (_req, res) => {
+  app.get(["/", "/home"], (_req, res) => {
     res.type("html").send(renderHomePage({ telemetryHtml }));
   });
 
