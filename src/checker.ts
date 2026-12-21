@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser } from "playwright-core";
 import { analyzeContactLinks, buildHandoverChecklist } from "./analyzer.js";
 import { validatePublicUrl } from "./ssrf.js";
 import type { ReportStore } from "./store.js";
@@ -13,8 +13,8 @@ import type {
   TechnicalDetails,
 } from "./types.js";
 
-const CHECK_TIMEOUT_MS = 35_000;
-const LINK_CHECK_TIMEOUT_MS = 5_000;
+const CHECK_TIMEOUT_MS = 45_000;
+const LINK_CHECK_TIMEOUT_MS = 4_000;
 const MAX_LINKS_TO_CHECK = 12;
 
 export type ProgressCallback = (step: ProgressStep) => void;
@@ -37,6 +37,30 @@ function resolveChromeExecutable(): string | undefined {
     if (fs.existsSync(c)) return c;
   }
   return undefined;
+}
+
+
+export function useServerlessChromium(): boolean {
+  return Boolean(process.env.VERCEL) || process.env.SIGNOFF_USE_SPARTICUZ === "1";
+}
+
+/** Launch Chromium: @sparticuz/chromium on Vercel serverless, local Playwright/Chrome elsewhere. */
+export async function launchBrowser(): Promise<Browser> {
+  if (useServerlessChromium()) {
+    const sparticuz = (await import("@sparticuz/chromium")).default;
+    // No WebGL needed for screenshots; saves memory and avoids swiftshader issues.
+    sparticuz.setGraphicsMode = false;
+    return chromium.launch({
+      args: sparticuz.args,
+      executablePath: await sparticuz.executablePath(),
+      headless: true,
+    });
+  }
+  return chromium.launch({
+    headless: true,
+    executablePath: resolveChromeExecutable(),
+    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+  });
 }
 
 async function checkSingleLink(link: { url: string; label: string }): Promise<CheckedLink> {
@@ -87,32 +111,22 @@ export async function runHandoverCheck(
   const deadline = startedAt + CHECK_TIMEOUT_MS;
   const remainingMs = () => Math.max(2000, deadline - Date.now());
 
-  const emit = (phase: RunPhase, label: string) => {
+  const emit = async (phase: RunPhase, label: string) => {
     const step: ProgressStep = { phase, label, at: new Date().toISOString() };
     report.progress.push(step);
-    store.save(report);
+    await store.save(report);
     onProgress(step);
   };
 
   let browser: Browser | null = null;
 
   try {
-    emit("connecting", "Opening live browser session…");
+    await emit("connecting", "Opening live browser session…");
 
-    const executablePath = resolveChromeExecutable();
-    browser = await chromium.launch({
-      headless: true,
-      executablePath,
-      args: [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-gpu",
-      ],
-    });
+    browser = await launchBrowser();
 
     // ─── DESKTOP PASS (1440×900) ───────────────────────────────────────────
-    emit("desktop_load", "Loading live site on Desktop (1440×900)…");
+    await emit("desktop_load", "Loading live site on Desktop (1440×900)…");
     const desktopCtx = await browser.newContext({
       viewport: { width: 1440, height: 900 },
       userAgent:
@@ -136,11 +150,11 @@ export async function runHandoverCheck(
     const navStart = Date.now();
     const response = await page.goto(report.url, {
       waitUntil: "domcontentloaded",
-      timeout: Math.min(18_000, remainingMs()),
+      timeout: Math.min(12_000, remainingMs()),
     });
     // Give SPAs / web fonts a brief moment to settle without hanging on analytics streams
-    await page.waitForLoadState("networkidle", { timeout: 3_500 }).catch(() => {});
-    await page.waitForTimeout(500);
+    await page.waitForLoadState("networkidle", { timeout: 2_500 }).catch(() => {});
+    await page.waitForTimeout(300);
     const loadTimeMs = Date.now() - navStart;
 
     const finalUrl = page.url();
@@ -154,12 +168,12 @@ export async function runHandoverCheck(
     const pageTitle = (await page.title().catch(() => "")) || "";
 
     // Capture desktop screenshot
-    const desktopShot = await page.screenshot({ type: "png", fullPage: false });
-    store.saveScreenshot(report.id, "desktop", desktopShot);
+    const desktopShot = await page.screenshot({ type: "jpeg", quality: 76, fullPage: false });
+    await store.saveScreenshot(report.id, "desktop", desktopShot);
     report.screenshots.desktop = true;
 
     // Inspect images, viewport meta, links, and forms on Desktop
-    emit("forms_check", "Inspecting contact forms safely (stopping before submit)…");
+    await emit("forms_check", "Inspecting contact forms safely (stopping before submit)…");
 
     const domData = await page.evaluate(() => {
       const isVisible = (el: Element): boolean => {
@@ -329,12 +343,12 @@ export async function runHandoverCheck(
     await desktopCtx.close();
 
     // ─── CONTACT & BOOKING LINK ANALYSIS ───────────────────────────────────
-    emit("contact_links", "Checking WhatsApp, phone, email, and booking links…");
+    await emit("contact_links", "Checking WhatsApp, phone, email, and booking links…");
     const discoveredLinks: DiscoveredLink[] = domData.links;
     const contactFindings = analyzeContactLinks(discoveredLinks);
 
     // ─── MOBILE PASS (390×844) ─────────────────────────────────────────────
-    emit("mobile_load", "Walking Mobile layout (390×844) for overflow & fit…");
+    await emit("mobile_load", "Walking Mobile layout (390×844) for overflow & fit…");
     const mobileCtx = await browser.newContext({
       viewport: { width: 390, height: 844 },
       isMobile: true,
@@ -347,8 +361,8 @@ export async function runHandoverCheck(
       waitUntil: "domcontentloaded",
       timeout: Math.min(12_000, remainingMs()),
     });
-    await mobilePage.waitForLoadState("networkidle", { timeout: 2_500 }).catch(() => {});
-    await mobilePage.waitForTimeout(400);
+    await mobilePage.waitForLoadState("networkidle", { timeout: 2_000 }).catch(() => {});
+    await mobilePage.waitForTimeout(250);
 
     const mobileMetrics = await mobilePage.evaluate(() => {
       const scrollWidth = Math.max(
@@ -363,8 +377,8 @@ export async function runHandoverCheck(
       };
     });
 
-    const mobileShot = await mobilePage.screenshot({ type: "png", fullPage: false });
-    store.saveScreenshot(report.id, "mobile", mobileShot);
+    const mobileShot = await mobilePage.screenshot({ type: "jpeg", quality: 76, fullPage: false });
+    await store.saveScreenshot(report.id, "mobile", mobileShot);
     report.screenshots.mobile = true;
     await mobileCtx.close();
 
@@ -373,7 +387,7 @@ export async function runHandoverCheck(
     browser = null;
 
     // ─── KEY NAV & CTA LINK HEALTH CHECK ───────────────────────────────────
-    emit("nav_links", "Verifying navigation and primary CTA destinations…");
+    await emit("nav_links", "Verifying navigation and primary CTA destinations…");
 
     const baseParsed = new URL(finalUrl);
     const linkCandidates: Array<{ url: string; label: string; priority: number }> = [];
@@ -411,7 +425,7 @@ export async function runHandoverCheck(
     const checkedLinks = await Promise.all(toCheck.map((c) => checkSingleLink(c)));
 
     // ─── FINALIZE REPORT ───────────────────────────────────────────────────
-    emit("finalizing", "Assembling client handover proof sheet…");
+    await emit("finalizing", "Assembling client handover proof sheet…");
 
     const technical: TechnicalDetails = {
       requestedUrl: report.url,
@@ -452,13 +466,13 @@ export async function runHandoverCheck(
     report.status = "complete";
     report.completedAt = new Date().toISOString();
 
-    emit("complete", "Handover proof ready.");
+    await emit("complete", "Handover proof ready.");
     return report;
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     const friendly =
       rawMsg.includes("Timeout") || rawMsg.includes("timeout")
-        ? "The website took too long to respond (over 35 seconds). Check that the URL is live and reachable."
+        ? "The website took too long to respond (over 45 seconds). Check that the URL is live and reachable."
         : rawMsg.includes("ERR_NAME_NOT_RESOLVED")
         ? "Could not find that domain. Double-check the URL spelling."
         : rawMsg.includes("ERR_CERT") || rawMsg.includes("SSL")
@@ -468,7 +482,7 @@ export async function runHandoverCheck(
     report.status = "error";
     report.errorMessage = friendly;
     report.completedAt = new Date().toISOString();
-    emit("error", friendly);
+    await emit("error", friendly);
     return report;
   } finally {
     if (browser) {

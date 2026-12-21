@@ -19,4 +19,4 @@ ENV SIGNOFF_DATA_DIR=/app/data
 
 EXPOSE 7860
 
-CMD ["node", "dist/server.js"]
+CMD ["node", "dist/index.js"]

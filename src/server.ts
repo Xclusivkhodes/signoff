@@ -8,15 +8,26 @@ import type { ProgressStep, Report } from "./types.js";
 import { renderHomePage, renderNotFoundPage, renderReportPage } from "./views.js";
 
 const PORT = Number(process.env.PORT || 7860);
-const DATA_DIR = process.env.SIGNOFF_DATA_DIR || path.resolve(process.cwd(), "data");
-const PUBLIC_DIR = path.resolve(process.cwd(), "public");
-const MAX_CONCURRENT_CHECKS = Number(process.env.MAX_CONCURRENT_CHECKS || 2);
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const DATA_DIR =
+  process.env.SIGNOFF_DATA_DIR ||
+  (IS_VERCEL ? "/tmp/signoff-data" : path.resolve(process.cwd(), "data"));
 
-const store = new ReportStore(DATA_DIR);
+function resolvePublicDir(): string {
+  const candidates = [
+    path.resolve(process.cwd(), "public"),
+    path.resolve(process.cwd(), "..", "public"),
+  ];
+  return candidates.find((c) => fs.existsSync(c)) || candidates[0];
+}
+const PUBLIC_DIR = resolvePublicDir();
+const MAX_CONCURRENT_CHECKS = Number(process.env.MAX_CONCURRENT_CHECKS || (IS_VERCEL ? 4 : 2));
+
+export const store = new ReportStore(DATA_DIR);
 const sseClients = new Map<string, Set<Response>>();
 let activeChecks = 0;
 
-// Simple in-memory IP rate limiter: max 12 checks per 15 minutes
+// Simple in-memory IP rate limiter: max 12 checks per 15 minutes (per instance)
 const RATE_WINDOW_MS = 15 * 60 * 1000;
 const RATE_MAX = 12;
 const rateBuckets = new Map<string, number[]>();
@@ -45,7 +56,7 @@ function broadcastStep(id: string, step: ProgressStep, report: Report) {
   });
   for (const res of clients) {
     try {
-      res.write(`data: ${payload}\n\n`);
+      res.write("data: " + payload + "\n\n");
       if (report.status === "complete" || report.status === "error") {
         res.end();
       }
@@ -58,10 +69,78 @@ function broadcastStep(id: string, step: ProgressStep, report: Report) {
   }
 }
 
+function newReport(id: string, proofCode: string, url: string, clientName: string, preparedBy: string): Report {
+  return {
+    id,
+    proofCode,
+    status: "running",
+    verdict: null,
+    verdictHeadline: null,
+    verdictSummary: null,
+    url,
+    finalUrl: null,
+    clientName,
+    preparedBy,
+    createdAt: new Date().toISOString(),
+    completedAt: null,
+    errorMessage: null,
+    progress: [{ phase: "queued", label: "Starting live browser check…", at: new Date().toISOString() }],
+    checklist: [],
+    contactFindings: [],
+    technical: null,
+    screenshots: { desktop: false, mobile: false },
+    approval: null,
+  };
+}
+
+type StartResult =
+  | { ok: true; report: Report }
+  | { ok: false; status: number; error: string };
+
+async function prepareReport(req: Request): Promise<StartResult> {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  if (isRateLimited(ip)) {
+    return { ok: false, status: 429, error: "Too many checks from your address. Please wait a few minutes and try again." };
+  }
+  if (activeChecks >= MAX_CONCURRENT_CHECKS) {
+    return {
+      ok: false,
+      status: 503,
+      error: "Browser runner is currently busy with another live check. Please retry in 10 seconds.",
+    };
+  }
+  const body = (req.body || {}) as { url?: string; clientName?: string; preparedBy?: string };
+  const validated = await validatePublicUrl(String(body.url || ""));
+  if (!validated.ok) return { ok: false, status: 400, error: validated.reason };
+
+  const { id, proofCode } = store.generateId();
+  const report = newReport(
+    id,
+    proofCode,
+    validated.url.toString(),
+    String(body.clientName || "").trim().slice(0, 80),
+    String(body.preparedBy || "").trim().slice(0, 80)
+  );
+  return { ok: true, report };
+}
+
 export function createApp() {
   const app = express();
   app.set("trust proxy", true);
-  app.use(express.json({ limit: "64kb" }));
+  // Vercel pre-parses JSON bodies; only parse the stream when it has not.
+  const jsonParser = express.json({ limit: "64kb" });
+  app.use((req, res, next) => {
+    if (req.body !== undefined && req.body !== null) return next();
+    jsonParser(req, res, next);
+  });
+  // If a host forwards the rewritten function path, restore the original request path.
+  app.use((req, _res, next) => {
+    if (req.url === "/api/index" || req.url.startsWith("/api/index?")) {
+      const original = String(req.headers["x-forwarded-uri"] || req.headers["x-invoke-path"] || "/");
+      req.url = original.startsWith("/") ? original : "/";
+    }
+    next();
+  });
   app.use("/public", express.static(PUBLIC_DIR, { maxAge: "1h" }));
 
   const telemetryHtml = process.env.MERRYSHIPMAS_TELEMETRY_HTML || "";
@@ -70,8 +149,11 @@ export function createApp() {
     res.json({
       ok: true,
       service: "signoff",
-      version: "1.0.0",
+      version: "1.1.0",
       activeChecks,
+      storage: store.backend,
+      storageEphemeral: store.ephemeral,
+      runtime: IS_VERCEL ? "vercel" : "node",
     });
   });
 
@@ -79,69 +161,74 @@ export function createApp() {
     res.type("html").send(renderHomePage({ telemetryHtml }));
   });
 
-  app.get("/r/:id", (req, res) => {
-    const report = store.get(req.params.id);
+  app.get("/r/:id", async (req, res) => {
+    const report = await store.get(String(req.params.id));
     if (!report) {
       res.status(404).type("html").send(renderNotFoundPage({ telemetryHtml }));
       return;
     }
-    const baseUrl = `${req.protocol}://${req.get("host")}`;
+    const proto = String(req.get("x-forwarded-proto") || req.protocol).split(",")[0];
+    const baseUrl = proto + "://" + req.get("host");
+    res.setHeader("Cache-Control", "no-store");
     res.type("html").send(renderReportPage({ report, baseUrl, telemetryHtml }));
   });
 
-  app.post("/api/checks", async (req: Request, res: Response) => {
-    const ip = req.ip || req.socket.remoteAddress || "unknown";
-    if (isRateLimited(ip)) {
-      res.status(429).json({ error: "Too many checks from your address. Please wait a few minutes and try again." });
+  // Synchronous check: runs the full walkthrough inside this request and returns
+  // the finished report as JSON. Reliable on serverless (no background work, no SSE).
+  const syncCheck = async (req: Request, res: Response) => {
+    const started = await prepareReport(req);
+    if (!started.ok) {
+      res.status(started.status).json({ error: started.error });
       return;
     }
-
-    if (activeChecks >= MAX_CONCURRENT_CHECKS) {
-      res.status(503).json({
-        error: "Browser runner is currently busy with another live check. Please retry in 10 seconds.",
+    const { report } = started;
+    activeChecks++;
+    try {
+      await store.save(report);
+      await runHandoverCheck(report, store, () => {});
+      await store.save(report);
+    } finally {
+      activeChecks = Math.max(0, activeChecks - 1);
+    }
+    if (report.status === "error") {
+      res.status(422).json({
+        id: report.id,
+        status: report.status,
+        error: report.errorMessage || "The browser check could not complete.",
+        reportUrl: "/r/" + report.id,
       });
       return;
     }
+    res.status(200).json({
+      id: report.id,
+      url: "/r/" + report.id,
+      reportUrl: "/r/" + report.id,
+      proofCode: report.proofCode,
+      status: report.status,
+      verdict: report.verdict,
+      durationMs: report.technical?.durationMs ?? null,
+    });
+  };
+  app.post("/api/check", syncCheck);
 
-    const body = (req.body || {}) as { url?: string; clientName?: string; preparedBy?: string };
-    const validated = await validatePublicUrl(String(body.url || ""));
-    if (!validated.ok) {
-      res.status(400).json({ error: validated.reason });
+  // Legacy async check (background + SSE progress). Not used by the UI any more.
+  app.post("/api/checks", async (req: Request, res: Response) => {
+    if (IS_VERCEL) {
+      // Background work is frozen after the response on serverless: run synchronously.
+      await syncCheck(req, res);
       return;
     }
-
-    const { id, proofCode } = store.generateId();
-    const clientName = String(body.clientName || "").trim().slice(0, 80);
-    const preparedBy = String(body.preparedBy || "").trim().slice(0, 80);
-
-    const report: Report = {
-      id,
-      proofCode,
-      status: "running",
-      verdict: null,
-      verdictHeadline: null,
-      verdictSummary: null,
-      url: validated.url.toString(),
-      finalUrl: null,
-      clientName,
-      preparedBy,
-      createdAt: new Date().toISOString(),
-      completedAt: null,
-      errorMessage: null,
-      progress: [{ phase: "queued", label: "Starting live browser check…", at: new Date().toISOString() }],
-      checklist: [],
-      contactFindings: [],
-      technical: null,
-      screenshots: { desktop: false, mobile: false },
-      approval: null,
-    };
-
-    store.save(report);
+    const started = await prepareReport(req);
+    if (!started.ok) {
+      res.status(started.status).json({ error: started.error });
+      return;
+    }
+    const { report } = started;
+    await store.save(report);
     activeChecks++;
 
-    // Launch walkthrough asynchronously so SSE/polling can track live steps
     void runHandoverCheck(report, store, (step) => {
-      broadcastStep(id, step, report);
+      broadcastStep(report.id, step, report);
     }).finally(() => {
       activeChecks = Math.max(0, activeChecks - 1);
     });
@@ -150,12 +237,12 @@ export function createApp() {
       id: report.id,
       proofCode: report.proofCode,
       status: report.status,
-      reportUrl: `/r/${report.id}`,
+      reportUrl: "/r/" + report.id,
     });
   });
 
-  app.get("/api/checks/:id", (req, res) => {
-    const report = store.get(req.params.id);
+  app.get("/api/checks/:id", async (req, res) => {
+    const report = await store.get(String(req.params.id));
     if (!report) {
       res.status(404).json({ error: "Report not found." });
       return;
@@ -163,8 +250,8 @@ export function createApp() {
     res.json(report);
   });
 
-  app.get("/api/checks/:id/stream", (req, res) => {
-    const report = store.get(req.params.id);
+  app.get("/api/checks/:id/stream", async (req, res) => {
+    const report = await store.get(String(req.params.id));
     if (!report) {
       res.status(404).json({ error: "Report not found." });
       return;
@@ -178,17 +265,19 @@ export function createApp() {
     const latest = report.progress[report.progress.length - 1];
     if (latest) {
       res.write(
-        `data: ${JSON.stringify({
-          phase: latest.phase,
-          label: latest.label,
-          at: latest.at,
-          status: report.status,
-          errorMessage: report.errorMessage,
-        })}\n\n`
+        "data: " +
+          JSON.stringify({
+            phase: latest.phase,
+            label: latest.label,
+            at: latest.at,
+            status: report.status,
+            errorMessage: report.errorMessage,
+          }) +
+          "\n\n"
       );
     }
 
-    if (report.status === "complete" || report.status === "error") {
+    if (report.status === "complete" || report.status === "error" || IS_VERCEL) {
       res.end();
       return;
     }
@@ -205,7 +294,7 @@ export function createApp() {
     });
   });
 
-  app.post("/api/checks/:id/approve", (req, res) => {
+  app.post("/api/checks/:id/approve", async (req, res) => {
     const body = (req.body || {}) as { approverName?: string; note?: string };
     const approverName = String(body.approverName || "").trim();
     const note = String(body.note || "").trim();
@@ -215,7 +304,7 @@ export function createApp() {
       return;
     }
 
-    const updated = store.approve(req.params.id, approverName, note);
+    const updated = await store.approve(String(req.params.id), approverName, note);
     if (!updated) {
       res.status(404).json({ error: "Completed report not found." });
       return;
@@ -223,28 +312,24 @@ export function createApp() {
     res.json({ ok: true, approval: updated.approval });
   });
 
-  app.get("/api/screenshots/:id/:variant", (req, res) => {
-    const { id, variant } = req.params;
+  app.get("/api/screenshots/:id/:variant", async (req, res) => {
+    const id = String(req.params.id);
+    const variant = String(req.params.variant);
     if (variant !== "desktop" && variant !== "mobile") {
       res.status(400).json({ error: "Invalid screenshot variant." });
       return;
     }
-    if (!store.hasScreenshot(id, variant)) {
+    const shot = await store.getScreenshot(id, variant);
+    if (!shot) {
       res.status(404).json({ error: "Screenshot not found." });
       return;
     }
-    const filePath = store.screenshotPath(id, variant);
-    res.setHeader("Content-Type", "image/png");
-    res.setHeader("Cache-Control", "public, max-age=86400");
-    fs.createReadStream(filePath).pipe(res);
+    res.setHeader("Content-Type", shot.contentType);
+    res.setHeader("Cache-Control", "public, max-age=86400, immutable");
+    res.send(shot.body);
   });
 
   return app;
 }
 
-if (process.env.SIGNOFF_NO_LISTEN !== "1") {
-  const app = createApp();
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Signoff listening on http://0.0.0.0:${PORT}`);
-  });
-}
+export default createApp;

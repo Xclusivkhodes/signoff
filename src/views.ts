@@ -225,6 +225,19 @@ export function renderHomePage(opts: { telemetryHtml: string }): string {
           progressHeadline.textContent = label;
         }
 
+        // Stage hints shown while the single JSON request runs (no SSE needed,
+        // so this works identically on serverless hosts and locally).
+        const STAGES = [
+          [0, "connecting", "Opening live browser session…"],
+          [1200, "desktop_load", "Loading live site on Desktop (1440×900)…"],
+          [3800, "forms_check", "Inspecting contact forms safely (stopping before submit)…"],
+          [5200, "contact_links", "Checking WhatsApp, phone, email, and booking links…"],
+          [6400, "mobile_load", "Walking Mobile layout (390×844) for overflow & fit…"],
+          [8600, "nav_links", "Verifying navigation and primary CTA destinations…"],
+          [10500, "finalizing", "Assembling client handover proof sheet…"],
+        ];
+        let stageInterval = null;
+
         async function startCheck(url, clientName, preparedBy) {
           clearError();
           stopStreams();
@@ -238,67 +251,55 @@ export function renderHomePage(opts: { telemetryHtml: string }): string {
           timerInterval = setInterval(() => {
             progressTimer.textContent = ((Date.now() - started) / 1000).toFixed(1) + "s";
           }, 150);
-
-          try {
-            const res = await fetch("/api/checks", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ url, clientName, preparedBy }),
-            });
-            const data = await res.json();
-            if (!res.ok) {
-              throw new Error(data.error || "Could not start check.");
+          let stageIdx = 0;
+          const advanceStages = () => {
+            const elapsed = Date.now() - started;
+            while (stageIdx < STAGES.length && elapsed >= STAGES[stageIdx][0]) {
+              renderStep(STAGES[stageIdx][1], STAGES[stageIdx][2]);
+              stageIdx++;
             }
+          };
+          advanceStages();
+          stageInterval = setInterval(advanceStages, 250);
 
-            const reportId = data.id;
-            const reportUrl = data.reportUrl;
-
-            const handleFinish = (status, errMsg) => {
-              if (status === "complete") {
-                renderStep("complete", "Handover proof ready — opening sheet…");
-                stopStreams();
-                window.location.href = reportUrl;
-              } else if (status === "error") {
-                stopStreams();
-                progressPanel.classList.remove("visible");
-                showError(errMsg || "The browser check could not complete.");
-                runBtn.disabled = false;
-                runBtn.textContent = "Run handover check";
-              }
-            };
-
-            // Primary: SSE stream
-            eventSource = new EventSource("/api/checks/" + encodeURIComponent(reportId) + "/stream");
-            eventSource.onmessage = (ev) => {
-              try {
-                const msg = JSON.parse(ev.data);
-                if (msg.label) renderStep(msg.phase, msg.label);
-                if (msg.status === "complete" || msg.status === "error") {
-                  handleFinish(msg.status, msg.errorMessage);
-                }
-              } catch {}
-            };
-
-            // Fallback: fast polling in case an intermediary buffers SSE
-            pollInterval = setInterval(async () => {
-              try {
-                const r = await fetch("/api/checks/" + encodeURIComponent(reportId));
-                if (!r.ok) return;
-                const rep = await r.json();
-                if (Array.isArray(rep.progress)) {
-                  rep.progress.forEach((s) => renderStep(s.phase, s.label));
-                }
-                if (rep.status === "complete" || rep.status === "error") {
-                  handleFinish(rep.status, rep.errorMessage);
-                }
-              } catch {}
-            }, 1500);
-          } catch (err) {
+          const reset = () => {
             stopStreams();
+            if (stageInterval) clearInterval(stageInterval);
+            stageInterval = null;
             progressPanel.classList.remove("visible");
-            showError(err && err.message ? err.message : "Something went wrong.");
             runBtn.disabled = false;
             runBtn.textContent = "Run handover check";
+          };
+
+          try {
+            const res = await fetch("/api/check", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Accept: "application/json" },
+              body: JSON.stringify({ url, clientName, preparedBy }),
+            });
+            let data = null;
+            try {
+              data = await res.json();
+            } catch {
+              data = null;
+            }
+            if (!res.ok || !data || data.status !== "complete") {
+              const msg =
+                (data && data.error) ||
+                (res.status === 504 || res.status === 502
+                  ? "The check took too long or the server was unavailable. Please try again."
+                  : "Could not complete the check (HTTP " + res.status + ").");
+              reset();
+              showError(msg);
+              return;
+            }
+            renderStep("complete", "Handover proof ready — opening sheet…");
+            stopStreams();
+            if (stageInterval) clearInterval(stageInterval);
+            window.location.href = data.reportUrl || data.url || ("/r/" + data.id);
+          } catch (err) {
+            reset();
+            showError(err && err.message ? err.message : "Something went wrong.");
           }
         }
 

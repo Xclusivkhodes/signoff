@@ -4,7 +4,7 @@
 
 Signoff runs a real headless Chromium browser walkthrough on any live public website across **Desktop (1440×900)** and **Mobile (390×844)**, verifies real customer flows without ever submitting a form, and generates a clean, shareable client sign-off proof sheet (`/r/:id`) with live screenshots and timestamped client approval.
 
-- **Live App (no login required):** https://optional-personals-heard-sep.trycloudflare.com
+- **Live App (no login required):** (Vercel deployment URL)
 - **Built for:** Agencies, freelancers, and website fixers handing off client sites.
 
 ## What Signoff Checks (100% Live — Zero Fake/Cached Data)
@@ -42,3 +42,12 @@ If you already have Chrome/Chromium installed locally, you can skip Playwright's
 docker build -t signoff .
 docker run -p 7860:7860 signoff
 ```
+
+## Deploy on Vercel
+
+1. Import `Xclusivkhodes/signoff` into Vercel (framework preset: **Other**). `vercel.json` routes every request to the Express app in `api/index.ts` with `maxDuration: 60`.
+2. Create a **Vercel Blob** store and connect it to the project so `BLOB_READ_WRITE_TOKEN` is set. Reports, desktop/mobile screenshots and client sign-offs are then stored permanently, and `/r/:id` links keep working across cold starts.
+   Without Blob, Vercel falls back to `/tmp`, which is wiped between instances; `GET /api/health` reports `storage` and `storageEphemeral` so this is visible immediately.
+3. Optional: set `MERRYSHIPMAS_TELEMETRY_HTML` to inject extra markup into every page `<head>`. The Merry Shipmas user counter (`/u.js`, `data-project="signoff"`) is always included.
+
+On Vercel, Chromium runs through `playwright-core` + `@sparticuz/chromium`. Locally and in Docker, Signoff uses the installed Playwright Chromium or system Chrome. The UI calls `POST /api/check`, which runs the whole desktop + mobile walkthrough inside one request and returns JSON (`{ id, reportUrl }`), so it does not depend on SSE streaming.
